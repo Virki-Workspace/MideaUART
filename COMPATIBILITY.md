@@ -14,7 +14,7 @@ What was checked on that unit (21 December 2026):
 | Group 1 (compressor, T1–T4, TP), group 2 fans, group 3 outdoor fan | `aux_heat_mode`, `fahrenheit`, `sound`, `breeze_away_direction` |
 | Group 0 operating hours, group 5 outdoor fan / defrost, group 11 louver angles | `cascade_mode`, `fresh_air_fan_speed` |
 | Group 4 power and energy (lenient BCD), group 7 outdoor power | `natural_wind`, `smart_eye`, `comfort_mode`, `pmv` |
-| B5 capability report and gating | `serial_number`, `capabilities`, link-health sensors |
+| | `serial_number`, `capabilities`, link-health sensors, property controls and capability gating |
 
 **Multi-split energy.** `total_energy` of one indoor unit (147 584.5) almost equals the counter of a
 second indoor unit on the same outdoor unit read through the cloud integration (147 840). The counter
