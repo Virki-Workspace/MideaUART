@@ -36,6 +36,87 @@ bool AirConditioner::requestGroup7Power(std::function<void(float)> onData, Handl
   return true;
 }
 
+bool AirConditioner::requestSerialNumber(std::function<void(const std::string &)> onData, Handler onError) {
+  if (this->m_serialPending)
+    return false;
+  this->m_serialPending = true;
+  LOG_D(TAG, "Enqueuing a GET_ELECTRONIC_ID(0x07) request...");
+  this->m_queueRequest(FrameType::GET_ELECTRONIC_ID, FrameData({0x00}),
+    [this](FrameData data) -> ResponseStatus {
+      // Keep the longest run of printable ASCII; the serial number is reported as text.
+      std::string best, run;
+      for (uint8_t i = 0; i < data.size(); ++i) {
+        const uint8_t c = data.data()[i];
+        if (c >= 0x21 && c <= 0x7E) {
+          run.push_back(static_cast<char>(c));
+        } else {
+          if (run.size() > best.size()) best = run;
+          run.clear();
+        }
+      }
+      if (run.size() > best.size()) best = run;
+      if (best.size() < 6) {
+        LOG_D(TAG, "GET_ELECTRONIC_ID reply without a readable serial number");
+        return RESPONSE_WRONG;
+      }
+      this->m_serial = best;
+      return RESPONSE_OK;
+    },
+    [this, onData]() {
+      this->m_serialPending = false;
+      if (onData) onData(this->m_serial);
+    },
+    [this, onError]() {
+      this->m_serialPending = false;
+      if (onError) onError();
+    }, 1);
+  return true;
+}
+
+bool AirConditioner::m_queueProperty(FrameType type, FrameData frame, uint16_t id, PropertyCallback onData,
+                                     Handler onError) {
+  if (this->m_propertyPending)
+    return false;
+  this->m_propertyPending = true;
+  this->m_queueRequest(type, std::move(frame),
+    [this, id](FrameData data) -> ResponseStatus {
+      if (!data.hasID(0xB0) && !data.hasID(0xB1))
+        return RESPONSE_WRONG;
+      if (!parsePropertiesReply(data, this->m_propertyEntries))
+        return RESPONSE_WRONG;
+      for (const auto &e : this->m_propertyEntries)
+        if (e.id == id)
+          return RESPONSE_OK;
+      // An empty list means the property is not supported; still a complete answer.
+      return this->m_propertyEntries.empty() ? RESPONSE_OK : RESPONSE_WRONG;
+    },
+    [this, id, onData]() {
+      this->m_propertyPending = false;
+      PropertyEntry found{id, 0x10, 0, false};
+      for (const auto &e : this->m_propertyEntries)
+        if (e.id == id)
+          found = e;
+      if (onData) onData(found);
+    },
+    [this, onError]() {
+      this->m_propertyPending = false;
+      if (onError) onError();
+    }, 1);
+  return true;
+}
+
+bool AirConditioner::requestProperty(uint16_t id, PropertyCallback onData, Handler onError) {
+  return this->m_queueProperty(FrameType::DEVICE_QUERY, GetPropertiesData(id), id, std::move(onData),
+                               std::move(onError));
+}
+
+bool AirConditioner::setPropertyValue(uint16_t id, int value, PropertyCallback onData, Handler onError) {
+  const auto bytes = encodeProperty(id, value, this->m_capabilities.iecoNumber());
+  LOG_D(TAG, "Enqueuing a SET_PROPERTY(0xB0) request for 0x%04X...", id);
+  return this->m_queueProperty(FrameType::DEVICE_CONTROL, SetPropertiesData(id, bytes), id, std::move(onData),
+                               std::move(onError));
+}
+
 void AirConditioner::m_setup() {
   if (this->m_autoconfStatus != AUTOCONF_DISABLED)
     this->m_getCapabilities();
@@ -79,6 +160,11 @@ void AirConditioner::control(const Control &control) {
     mergeOptional(this->m_pendingControl.preset, control.preset);
     mergeOptional(this->m_pendingControl.fanMode, control.fanMode);
     mergeOptional(this->m_pendingControl.swingMode, control.swingMode);
+    mergeOptional(this->m_pendingControl.purifier, control.purifier);
+    mergeOptional(this->m_pendingControl.auxHeat, control.auxHeat);
+    mergeOptional(this->m_pendingControl.fanSpeed, control.fanSpeed);
+    mergeOptional(this->m_pendingControl.auxMode, control.auxMode);
+    mergeOptional(this->m_pendingControl.fahrenheit, control.fahrenheit);
     this->m_hasPendingControl = true;
     LOG_D(TAG, "SET_STATUS(0x40) request in progress. Control deferred...");
     return;
@@ -114,6 +200,35 @@ void AirConditioner::control(const Control &control) {
     if (control.swingMode.hasUpdate(this->m_swingMode)) {
       hasUpdate = true;
       status.setSwingMode(control.swingMode.value());
+    }
+  }
+  if (control.purifier.hasUpdate(this->m_purifier)) {
+    hasUpdate = true;
+    status.setPurifier(control.purifier.value());
+  }
+  if (control.auxHeat.hasUpdate(this->m_auxHeat)) {
+    hasUpdate = true;
+    status.setAuxHeat(control.auxHeat.value());
+  }
+  // The "aux only" request bit (byte 22) is not part of the copied status bytes 1..10. Keep it set
+  // on every SET_STATUS while the appliance reports aux-only, so an unrelated change (setpoint,
+  // fan) does not switch it off. Only for appliances whose 0xB5 report lists the aux-only mode:
+  // midea-local reads status byte 8 bit 0x40 as "smart eye" on other models.
+  if (this->m_independentAuxHeat && this->m_capabilities.supportAuxOnlyMode())
+    status.setIndependentAuxHeat(true);
+  if (control.auxMode.hasUpdate(this->getAuxMode())) {
+    hasUpdate = true;
+    status.setAuxMode(control.auxMode.value());
+  }
+  if (control.fahrenheit.hasUpdate(this->m_fahrenheit)) {
+    hasUpdate = true;
+    status.setFahrenheits(control.fahrenheit.value());
+  }
+  if (mode != Mode::MODE_OFF && control.fanSpeed.hasValue() && this->m_capabilities.supportCustomFanSpeed()) {
+    const uint8_t speed = control.fanSpeed.value() < 1 ? 1 : (control.fanSpeed.value() > 100 ? 100 : control.fanSpeed.value());
+    if (speed != this->m_rawFanSpeed) {
+      hasUpdate = true;
+      status.setRawFanSpeed(speed);
     }
   }
   if (control.targetTemp.hasUpdate(this->m_targetTemp)) {
@@ -205,6 +320,12 @@ void AirConditioner::m_getPowerUsage() {
         this->m_totalEnergyUsage = energy;
         hasUpdate = true;
       }
+      const float session = status.getCurrentEnergyUsage(this->m_energyFormat);
+      if (std::isnan(session) != std::isnan(this->m_currentEnergyUsage) ||
+          (!std::isnan(session) && session != this->m_currentEnergyUsage)) {
+        this->m_currentEnergyUsage = session;
+        hasUpdate = true;
+      }
       if (hasUpdate)
         this->sendUpdate();
       return ResponseStatus::RESPONSE_OK;
@@ -291,6 +412,9 @@ ResponseStatus AirConditioner::m_readStatus(FrameData data) {
   if (!data.hasStatus())
     return ResponseStatus::RESPONSE_WRONG;
   LOG_D(TAG, "New status data received. Parsing...");
+  this->m_lastStatusMillis = static_cast<uint32_t>(millis());
+  if (this->m_lastStatusMillis == 0)
+    this->m_lastStatusMillis = 1;
   bool hasUpdate = false;
   // Do not decode the trailing integrity byte as an optional status field.
   const StatusData newStatus(FrameData(data.data(), data.size() - 1));
@@ -309,6 +433,23 @@ ResponseStatus AirConditioner::m_readStatus(FrameData data) {
   setProperty(this->m_indoorTemp, newStatus.getIndoorTemp(), hasUpdate);
   setProperty(this->m_outdoorTemp, newStatus.getOutdoorTemp(), hasUpdate);
   setProperty(this->m_indoorHumidity, newStatus.getHumiditySetpoint(), hasUpdate);
+  setProperty(this->m_errorCode, newStatus.getErrorCode(), hasUpdate);
+  setProperty(this->m_filterAlert, newStatus.getFilterAlert(), hasUpdate);
+  setProperty(this->m_purifier, newStatus.getPurifier(), hasUpdate);
+  setProperty(this->m_auxHeat, newStatus.getAuxHeat(), hasUpdate);
+  setProperty(this->m_independentAuxHeat, newStatus.getIndependentAuxHeat(), hasUpdate);
+  setProperty(this->m_followMeActive, newStatus.getFollowMeActive(), hasUpdate);
+  setProperty(this->m_fahrenheit, newStatus.isFahrenheits(), hasUpdate);
+  setProperty(this->m_applianceError, newStatus.getApplianceError(), hasUpdate);
+  setProperty(this->m_naturalWind, newStatus.getNaturalWind(), hasUpdate);
+  setProperty(this->m_smartEye, newStatus.getSmartEye(), hasUpdate);
+  setProperty(this->m_comfortMode, newStatus.getComfortMode(), hasUpdate);
+  const float pmv = newStatus.getPmv();
+  if (std::isnan(pmv) != std::isnan(this->m_pmv) || (!std::isnan(pmv) && pmv != this->m_pmv)) {
+    this->m_pmv = pmv;
+    hasUpdate = true;
+  }
+  setProperty(this->m_rawFanSpeed, newStatus.getRawFanSpeed(), hasUpdate);
   if (hasUpdate)
     this->sendUpdate();
   return ResponseStatus::RESPONSE_OK;

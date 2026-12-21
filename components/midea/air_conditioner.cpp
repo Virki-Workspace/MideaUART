@@ -14,15 +14,57 @@ void AirConditioner::setup() {
   ApplianceBase<dudanov::midea::ac::AirConditioner>::setup();
   if (this->compressor_power_sensor_ != nullptr)
     this->set_timeout("compressor_power_start", 60000, [this]() { this->poll_compressor_power_(); });
-  if (this->has_diagnostic_group_(1) || this->has_diagnostic_group_(2) || this->has_diagnostic_group_(3))
+  bool any_group = false;
+  for (uint8_t i = 0; i < dudanov::midea::ac::DIAGNOSTIC_GROUP_COUNT; ++i)
+    any_group |= this->has_diagnostic_group_(dudanov::midea::ac::DIAGNOSTIC_GROUPS[i]);
+  if (any_group)
     this->set_timeout("diagnostic_poll", 65000, [this]() { this->poll_diagnostics_(); });
+  if (!this->bindings_.empty())
+    this->set_timeout("property_poll", 70000, [this]() { this->poll_properties_(); });
+#ifdef USE_TEXT_SENSOR
+  if (this->serial_number_text_sensor_ != nullptr)
+    this->set_timeout("serial_number", 75000, [this]() { this->query_serial_number_(); });
+#endif
+  if (this->uart_timeouts_sensor_ != nullptr || this->uart_failed_requests_sensor_ != nullptr ||
+      this->last_status_age_sensor_ != nullptr)
+    this->set_interval("link_health", 30000, [this]() { this->publish_link_health_(); });
 }
+
+void AirConditioner::publish_link_health_() {
+  if (this->uart_timeouts_sensor_ != nullptr)
+    this->uart_timeouts_sensor_->publish_state(static_cast<float>(this->base_.getResponseTimeouts()));
+  if (this->uart_failed_requests_sensor_ != nullptr)
+    this->uart_failed_requests_sensor_->publish_state(static_cast<float>(this->base_.getFailedRequests()));
+  if (this->last_status_age_sensor_ != nullptr) {
+    const uint32_t last = this->base_.getLastStatusMillis();
+    this->last_status_age_sensor_->publish_state(
+        last == 0 ? NAN : static_cast<float>(static_cast<uint32_t>(millis() - last)) / 1000.0f);
+  }
+}
+
+#ifdef USE_TEXT_SENSOR
+void AirConditioner::query_serial_number_() {
+  // At most three attempts, five minutes apart; units that do not answer cost three requests per boot.
+  if (++this->serial_attempts_ > 3)
+    return;
+  const bool queued = this->base_.requestSerialNumber(
+      [this](const std::string &sn) {
+        this->serial_number_text_sensor_->publish_state(sn);
+      },
+      [this]() {
+        ESP_LOGD(Constants::TAG, "No serial number reply (attempt %u)", static_cast<unsigned>(this->serial_attempts_));
+        this->set_timeout("serial_number", 300000, [this]() { this->query_serial_number_(); });
+      });
+  if (!queued)
+    this->set_timeout("serial_number", 10000, [this]() { this->query_serial_number_(); });
+}
+#endif
 
 bool AirConditioner::has_diagnostic_group_(uint8_t group) const {
   if (group == 1 && this->compressor_running_binary_sensor_ != nullptr)
     return true;
   for (uint8_t i = 0; i < dudanov::midea::ac::DIAGNOSTIC_FIELD_COUNT; ++i) {
-    if (this->diagnostic_sensors_[i] != nullptr &&
+    if ((this->diagnostic_sensors_[i] != nullptr || this->diagnostic_binary_sensors_[i] != nullptr) &&
         dudanov::midea::ac::diagnosticGroup(static_cast<dudanov::midea::ac::DiagnosticField>(i)) == group)
       return true;
   }
@@ -41,17 +83,28 @@ void AirConditioner::publish_diagnostics_(uint8_t group, const dudanov::midea::a
     if (this->diagnostic_sensors_[i] != nullptr &&
         dudanov::midea::ac::diagnosticGroup(static_cast<dudanov::midea::ac::DiagnosticField>(i)) == group)
       this->diagnostic_sensors_[i]->publish_state(readings.values[i]);
+    auto *bs = this->diagnostic_binary_sensors_[i];
+    if (bs != nullptr &&
+        dudanov::midea::ac::diagnosticGroup(static_cast<dudanov::midea::ac::DiagnosticField>(i)) == group) {
+      if (std::isfinite(readings.values[i]))
+        bs->publish_state(readings.values[i] != 0.0f);
+      else
+        bs->invalidate_state();
+    }
   }
 }
 
 void AirConditioner::poll_diagnostics_() {
   using dudanov::midea::ac::DiagnosticReadings;
   this->set_timeout("diagnostic_poll", 10000, [this]() { this->poll_diagnostics_(); });
-  static const char *const stale_names[] = {"diagnostic_stale_1", "diagnostic_stale_2", "diagnostic_stale_3"};
-  for (uint8_t count = 0; count < 3; ++count) {
-    const uint8_t group = this->diagnostic_group_ % 3 + 1;
-    this->diagnostic_group_ = group;
-    const uint8_t index = group - 1;
+  static const char *const stale_names[] = {"diag_stale_1", "diag_stale_2", "diag_stale_3",
+                                             "diag_stale_0", "diag_stale_5", "diag_stale_11"};
+  static_assert(sizeof(stale_names) / sizeof(stale_names[0]) == dudanov::midea::ac::DIAGNOSTIC_GROUP_COUNT,
+                "one stale timer name per diagnostic group");
+  for (uint8_t count = 0; count < dudanov::midea::ac::DIAGNOSTIC_GROUP_COUNT; ++count) {
+    const uint8_t index = this->diagnostic_index_;
+    this->diagnostic_index_ = (index + 1) % dudanov::midea::ac::DIAGNOSTIC_GROUP_COUNT;
+    const uint8_t group = dudanov::midea::ac::DIAGNOSTIC_GROUPS[index];
     if (!this->has_diagnostic_group_(group))
       continue;
     if (this->diagnostic_paused_[index]) {
@@ -177,7 +230,252 @@ void AirConditioner::on_status_change() {
   if (std::isfinite(energy))
     set_sensor(this->total_energy_sensor_, energy);
   set_sensor(this->humidity_setpoint_sensor_, this->base_.getIndoorHum());
+  const float session = this->base_.getCurrentEnergyUsage();
+  if (std::isfinite(session))
+    set_sensor(this->current_energy_sensor_, session);
+  const int code = this->base_.getErrorCode();
+  if (code >= 0) {
+    set_sensor(this->error_code_sensor_, static_cast<float>(code));
+    if (this->error_binary_sensor_ != nullptr)
+      this->error_binary_sensor_->publish_state(code != 0);
+  }
+  if (this->filter_alert_binary_sensor_ != nullptr)
+    this->filter_alert_binary_sensor_->publish_state(this->base_.getFilterAlert());
+  if (this->aux_heat_active_binary_sensor_ != nullptr)
+    this->aux_heat_active_binary_sensor_->publish_state(this->base_.getAuxHeat() || this->base_.getIndependentAuxHeat());
+  if (this->follow_me_active_binary_sensor_ != nullptr)
+    this->follow_me_active_binary_sensor_->publish_state(this->base_.getFollowMeActive());
+  if (this->appliance_error_binary_sensor_ != nullptr)
+    this->appliance_error_binary_sensor_->publish_state(this->base_.getApplianceError());
+  if (this->natural_wind_binary_sensor_ != nullptr)
+    this->natural_wind_binary_sensor_->publish_state(this->base_.getNaturalWind());
+  if (this->smart_eye_binary_sensor_ != nullptr)
+    this->smart_eye_binary_sensor_->publish_state(this->base_.getSmartEye());
+  if (this->comfort_mode_binary_sensor_ != nullptr)
+    this->comfort_mode_binary_sensor_->publish_state(this->base_.getComfortMode());
+  if (this->pmv_sensor_ != nullptr) {
+    const float pmv = this->base_.getPmv();
+    if (!this->pmv_sensor_->has_state() || !(pmv == this->pmv_sensor_->get_raw_state()))
+      this->pmv_sensor_->publish_state(pmv);
+  }
+#ifdef USE_TEXT_SENSOR
+  if (this->error_description_text_sensor_ != nullptr && code >= 0 && code != this->error_description_code_) {
+    this->error_description_code_ = code;
+    this->error_description_text_sensor_->publish_state(dudanov::midea::ac::describeErrorCode(code));
+  }
+  if (this->capabilities_text_sensor_ != nullptr && !this->capabilities_published_ &&
+      this->base_.getAutoconfStatus() == dudanov::midea::AUTOCONF_OK) {
+    this->capabilities_published_ = true;
+    this->capabilities_text_sensor_->publish_state(this->base_.getCapabilities().summary());
+  }
+#endif
+#ifdef USE_SWITCH
+  if (this->status_switches_[0] != nullptr)
+    this->status_switches_[0]->publish_state(this->base_.getPurifier());
+  if (this->status_switches_[1] != nullptr)
+    this->status_switches_[1]->publish_state(this->base_.getAuxHeat());
+  if (this->status_switches_[2] != nullptr)
+    this->status_switches_[2]->publish_state(this->base_.getFahrenheit());
+#endif
+#ifdef USE_SELECT
+  if (this->aux_mode_select_ != nullptr) {
+    const int8_t index = static_cast<int8_t>(this->base_.getAuxMode());
+    if (index != this->aux_mode_published_) {
+      this->aux_mode_published_ = index;
+      this->aux_mode_select_->publish_state(static_cast<size_t>(index));
+    }
+  }
+#endif
+#ifdef USE_NUMBER
+  if (this->fan_speed_number_ != nullptr && this->base_.getFanSpeed() > 0 && this->base_.getFanSpeed() <= 100 &&
+      (!this->fan_speed_number_->has_state() || this->fan_speed_number_->state != this->base_.getFanSpeed()))
+    this->fan_speed_number_->publish_state(this->base_.getFanSpeed());
+#endif
 }
+
+/* ################## */
+/* ### PROPERTIES ### */
+/* ################## */
+
+bool AirConditioner::property_supported(uint16_t id) const {
+  using namespace dudanov::midea::ac;
+  if (!this->capability_gating_)
+    return true;
+  if (this->base_.getAutoconfStatus() != dudanov::midea::AUTOCONF_OK)
+    return false;
+  const auto &c = this->base_.getCapabilities();
+  switch (id) {
+    case PROPERTY_OUT_SILENT: return c.supportOutSilent();
+    case PROPERTY_RATE_SELECT: return c.rateSelectLevels() != 0;
+    case PROPERTY_SWING_UD_ANGLE: return c.supportVerticalSwingAngle();
+    case PROPERTY_SWING_LR_ANGLE: return c.supportHorizontalSwingAngle();
+    case PROPERTY_BREEZELESS: return c.supportBreezeless();
+    case PROPERTY_BREEZE_AWAY: return c.supportBreezeAway();
+    case PROPERTY_BREEZE_CONTROL: return c.breezeControl();
+    case PROPERTY_CASCADE: return c.supportCascade();
+    case PROPERTY_FLASH: return c.supportFlash();
+    case PROPERTY_IECO: return c.supportIeco();
+    case PROPERTY_ANION: return c.supportAnion();
+    case PROPERTY_FRESH_AIR: return c.supportFreshAir();
+    case PROPERTY_SELF_CLEAN: return c.supportSelfClean();
+    case PROPERTY_SOUND: return c.supportSound();
+    case PROPERTY_BREEZE_AWAY_DIRECTION: return c.supportBreezeAwayDirection();
+    default: return false;
+  }
+}
+
+void AirConditioner::write_property(uint16_t id, int value) {
+  for (auto &b : this->bindings_) {
+    if (b.id != id)
+      continue;
+    if (!this->property_supported(id)) {
+      ESP_LOGW(Constants::TAG, "Property 0x%04X is not reported by the 0xB5 capabilities; not sent", id);
+      return;
+    }
+    if (id == dudanov::midea::ac::PROPERTY_RATE_SELECT && this->capability_gating_ &&
+        this->base_.getCapabilities().rateSelectLevels() == 2 && value != 100 && value != 50 && value != 75) {
+      ESP_LOGW(Constants::TAG, "Rate select level %d needs a 5-level appliance; not sent", value);
+      return;
+    }
+    b.pending = value;
+    this->set_timeout("property_poll", 50, [this]() { this->poll_properties_(); });
+    return;
+  }
+}
+
+void AirConditioner::publish_property_(Binding &b, const dudanov::midea::ac::PropertyEntry &e) {
+  if (!e.valid)
+    return;
+#ifdef USE_SWITCH
+  if (b.sw != nullptr)
+    static_cast<PropertySwitch *>(b.sw)->publish_state(e.value != 0);
+#endif
+#ifdef USE_SELECT
+  if (b.sel != nullptr)
+    static_cast<PropertySelect *>(b.sel)->publish_value(e.value);
+#endif
+#ifdef USE_NUMBER
+  if (b.num != nullptr)
+    static_cast<PropertyNumber *>(b.num)->publish_state(static_cast<float>(e.value));
+#endif
+}
+
+void AirConditioner::poll_properties_() {
+  this->set_timeout("property_poll", this->property_interval_, [this]() { this->poll_properties_(); });
+  if (this->bindings_.empty() || this->base_.isPropertyPending())
+    return;
+  // Writes first, then one read per interval, round robin.
+  Binding *target = nullptr;
+  for (auto &b : this->bindings_)
+    if (b.pending != INT32_MIN) { target = &b; break; }
+  bool write = target != nullptr;
+  for (size_t n = 0; !target && n < this->bindings_.size(); ++n) {
+    auto &b = this->bindings_[this->binding_index_];
+    this->binding_index_ = (this->binding_index_ + 1) % this->bindings_.size();
+    if (this->property_supported(b.id))
+      target = &b;
+  }
+  if (target == nullptr)
+    return;
+  const size_t idx = static_cast<size_t>(target - this->bindings_.data());
+  auto on_data = [this, idx](const dudanov::midea::ac::PropertyEntry &e) {
+    auto &b = this->bindings_[idx];
+    b.failures = 0;
+    if (!e.valid)
+      ESP_LOGD(Constants::TAG, "Property 0x%04X: no value (result 0x%02X)", b.id, e.result);
+    // Several entities can share one property (e.g. the cascade switch and the cascade_mode select).
+    for (auto &other : this->bindings_)
+      if (other.id == b.id)
+        this->publish_property_(other, e);
+  };
+  auto on_error = [this, idx]() {
+    auto &b = this->bindings_[idx];
+    if (++b.failures >= 3) {
+      ESP_LOGW(Constants::TAG, "Property 0x%04X: no reply three times", b.id);
+      b.failures = 0;
+      b.pending = INT32_MIN;
+    }
+  };
+  if (write) {
+    const int value = target->pending;
+    if (this->base_.setPropertyValue(target->id, value, on_data, on_error))
+      target->pending = INT32_MIN;
+  } else {
+    this->base_.requestProperty(target->id, on_data, on_error);
+  }
+}
+
+void AirConditioner::write_status_flag(StatusFlag flag, bool state) {
+  dudanov::midea::ac::Control ctrl{};
+  if (flag == StatusFlag::PURIFIER) {
+    ctrl.purifier = state;
+  } else if (flag == StatusFlag::FAHRENHEIT) {
+    if (this->capability_gating_ && !this->base_.getCapabilities().supportFahrenheit()) {
+      ESP_LOGW(Constants::TAG, "Fahrenheit display is not reported by the 0xB5 capabilities; not sent");
+      return;
+    }
+    ctrl.fahrenheit = state;
+  } else {
+    ctrl.auxHeat = state;
+  }
+  this->base_.control(ctrl);
+}
+
+void AirConditioner::write_aux_mode(uint8_t mode) {
+  using dudanov::midea::ac::AuxMode;
+  const auto &c = this->base_.getCapabilities();
+  if (this->capability_gating_ && ((mode == dudanov::midea::ac::AUX_MODE_HEAT && !c.supportAuxHeatMode()) ||
+                                   (mode == dudanov::midea::ac::AUX_MODE_ONLY && !c.supportAuxOnlyMode()))) {
+    ESP_LOGW(Constants::TAG, "Aux mode %u is not reported by the 0xB5 capabilities; not sent",
+             static_cast<unsigned>(mode));
+    return;
+  }
+  dudanov::midea::ac::Control ctrl{};
+  ctrl.auxMode = static_cast<AuxMode>(mode);
+  this->base_.control(ctrl);
+}
+
+void AirConditioner::write_fan_speed(float percent) {
+  if (this->capability_gating_ && !this->base_.getCapabilities().supportCustomFanSpeed()) {
+    ESP_LOGW(Constants::TAG, "Custom fan speed is not reported by the 0xB5 capabilities; not sent");
+    return;
+  }
+  dudanov::midea::ac::Control ctrl{};
+  ctrl.fanSpeed = static_cast<uint8_t>(esphome::clamp(std::lround(percent), 1L, 100L));
+  this->base_.control(ctrl);
+}
+
+#ifdef USE_SWITCH
+void PropertySwitch::write_state(bool state) { this->parent_->write_property(this->id_, state ? 1 : 0); }
+void StatusSwitch::write_state(bool state) { this->parent_->write_status_flag(this->flag_, state); }
+#endif
+
+#ifdef USE_SELECT
+void PropertySelect::control(size_t index) {
+  if (index < this->values_.size())
+    this->parent_->write_property(this->id_, this->values_[index]);
+}
+void PropertySelect::publish_value(int value) {
+  for (size_t i = 0; i < this->values_.size(); ++i) {
+    if (this->values_[i] == value) {
+      this->publish_state(i);
+      return;
+    }
+  }
+  ESP_LOGD(Constants::TAG, "Property 0x%04X: value %d has no option", this->id_, value);
+}
+void AuxModeSelect::control(size_t index) {
+  if (index <= 2)
+    this->parent_->write_aux_mode(static_cast<uint8_t>(index));
+}
+#endif
+
+#ifdef USE_NUMBER
+void FanSpeedNumber::control(float value) { this->parent_->write_fan_speed(value); }
+void PropertyNumber::control(float value) {
+  this->parent_->write_property(this->id_, static_cast<int>(esphome::clamp(std::lround(value), 0L, 100L)));
+}
+#endif
 
 void AirConditioner::control(const ClimateCall &call) {
   dudanov::midea::ac::Control ctrl{};

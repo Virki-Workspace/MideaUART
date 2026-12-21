@@ -109,21 +109,39 @@ float StatusData::getPowerUsage(PowerFormat format) const {
   uint32_t power;
   if (format == POWER_FORMAT_BINARY)
     power = (uint32_t(p[0]) << 16) | (uint32_t(p[1]) << 8) | p[2];
+  else if (format == POWER_FORMAT_LENIENT_BCD)
+    power = 10000u * (10u * (p[0] >> 4) + (p[0] & 15)) + 100u * (10u * (p[1] >> 4) + (p[1] & 15)) +
+            (10u * (p[2] >> 4) + (p[2] & 15));
   else
     power = 10000u * bcd2u8(p[0]) + 100u * bcd2u8(p[1]) + bcd2u8(p[2]);
   return static_cast<float>(power) * 0.1F;
 }
 
+static float decodeEnergy(const uint8_t *p, PowerFormat format);
+
 float StatusData::getTotalEnergyUsage(PowerFormat format) const {
   if (!this->hasPowerInfo())
     return std::numeric_limits<float>::quiet_NaN();
-  const uint8_t *p = this->m_data.data() + 4;
+  return decodeEnergy(this->m_data.data() + 4, format);
+}
+
+float StatusData::getCurrentEnergyUsage(PowerFormat format) const {
+  if (!this->hasPowerInfo() || this->m_data.size() < 17)
+    return std::numeric_limits<float>::quiet_NaN();
+  return decodeEnergy(this->m_data.data() + 12, format);
+}
+
+static float decodeEnergy(const uint8_t *p, PowerFormat format) {
   if (format == POWER_FORMAT_BINARY) {
     const uint32_t energy = (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
     return static_cast<float>(energy) * 0.1F;
   }
   uint32_t energy = 0;
   for (uint8_t i = 0; i < 4; ++i) {
+    if (format == POWER_FORMAT_LENIENT_BCD) {
+      energy = 100u * energy + 10u * (p[i] >> 4) + (p[i] & 15);
+      continue;
+    }
     // A non-decimal digit means the counter is not BCD: report unknown rather than a wrong total.
     if ((p[i] >> 4) > 9 || (p[i] & 15) > 9)
       return std::numeric_limits<float>::quiet_NaN();

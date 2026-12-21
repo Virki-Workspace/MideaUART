@@ -1,0 +1,218 @@
+# CI build of every entity (ESP8266). Generated from examples/esphome/full.yaml with placeholder secrets.
+# Full ESPHome configuration showing every option of this component.
+# Remove what your unit does not have: every entity below is optional. Entities marked
+# `disabled_by_default: true` are rarely supported; they are created disabled in Home Assistant.
+# Unsupported features are not polled or written when `capability_gating: true` (default) and the
+# unit's 0xB5 capabilities report does not list them; such entities simply stay "unknown".
+substitutions:
+  name: midea-ac
+  friendly_name: Air Conditioner
+  # CI passes the checkout: esphome -s lib_src file://$GITHUB_WORKSPACE ...
+  lib_src: https://github.com/Virki-Workspace/esphome-midea-uart.git#main
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  # Shown in Home Assistant's device card as model / firmware version.
+  project:
+    name: virki-workspace.midea-uart
+    version: "0.1.0"
+
+esp8266:
+  board: esp12e
+# ESP32 alternative:
+# esp32:
+#   board: esp32dev
+#   framework:
+#     type: esp-idf
+
+external_components:
+  - source:
+      type: local
+      path: ../../components
+    components: [midea]
+
+logger:
+  baud_rate: 0
+
+wifi:
+  ssid: "ci-wifi-ssid-placeholder"
+  password: "ci-wifi-password-placeholder"
+  ap:
+    ssid: "${name} fallback"
+    password: "ci-fallback-password-placeholder"
+
+captive_portal:
+
+# Native API: the default way Home Assistant talks to ESPHome (encrypted).
+api:
+  encryption:
+    key: "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="  # public test key, not a secret
+
+ota:
+  - platform: esphome
+    password: "ci-ota-password-placeholder"
+
+# Without Home Assistant you can use MQTT instead of (or next to) the API:
+# mqtt:
+#   broker: 192.0.2.10
+#   username: "ci-mqtt-username-placeholder"
+#   password: "ci-mqtt-password-placeholder"
+#   discovery: true
+
+# Optional local web page; protect it if you enable it:
+# web_server:
+#   port: 80
+#   auth:
+#     username: admin
+#     password: "ci-web-password-placeholder"
+
+uart:
+  tx_pin: GPIO12
+  rx_pin: GPIO14
+  baud_rate: 9600
+
+remote_transmitter:      # optional IR LED (SLWF-01Pro: GPIO13) for display toggle / Follow Me via IR
+  pin: GPIO13
+  carrier_duty_percent: 100%
+
+climate:
+  - platform: midea
+    id: midea_climate
+    name: None
+    library_source: ${lib_src}
+    autoconf: true
+    beeper: false
+    display_control: AUTO
+    power_format: BCD          # BCD, BINARY or LENIENT_BCD (see README)
+    energy_format: LENIENT_BCD
+    capability_gating: true
+    property_interval: 15s
+    custom_fan_modes: [SILENT, TURBO]
+    custom_presets: [FREEZE_PROTECTION]
+    supported_presets: [ECO, BOOST, SLEEP]
+    supported_swing_modes: [VERTICAL, HORIZONTAL, BOTH]
+
+    # Status (C0) and energy (group 4)
+    outdoor_temperature: {name: Outdoor temperature}
+    humidity_setpoint: {name: Humidity setpoint}
+    power_usage: {name: Power}
+    total_energy: {name: Energy total}
+    current_energy: {name: Energy current run}
+    error_code: {name: Error code}
+    error_description: {name: Error description}
+    error: {name: Error}
+    appliance_error: {name: Appliance error flag}
+    filter_alert: {name: Filter alert}
+    aux_heat_active: {name: Aux heat active}
+    follow_me_active: {name: Follow Me active}
+    natural_wind: {name: Natural wind, disabled_by_default: true}
+    smart_eye: {name: Smart eye, disabled_by_default: true}
+    comfort_mode: {name: Comfort mode, disabled_by_default: true}
+    pmv: {name: PMV, disabled_by_default: true}
+
+    # Device information
+    serial_number: {name: Serial number, disabled_by_default: true}   # experimental
+    capabilities: {name: Capabilities}
+
+    # UART link health between dongle and appliance
+    uart_timeouts: {name: UART response timeouts}
+    uart_failed_requests: {name: UART failed requests}
+    last_status_age: {name: Time since last status}
+
+    # Diagnostic groups (C1)
+    compressor_power: {name: Outdoor unit power}
+    compressor_running: {name: Compressor running}
+    compressor_frequency: {name: Compressor frequency}
+    target_compressor_frequency: {name: Compressor target frequency}
+    compressor_current: {name: Compressor current}
+    compressor_voltage: {name: Compressor voltage}
+    indoor_ambient_temperature: {name: T1 indoor}
+    indoor_coil_temperature: {name: T2 indoor coil}
+    outdoor_coil_temperature: {name: T3 outdoor coil}
+    outdoor_ambient_temperature: {name: T4 outdoor}
+    discharge_temperature: {name: TP discharge}
+    target_indoor_fan_speed: {name: Indoor fan target}
+    indoor_fan_speed: {name: Indoor fan}
+    outdoor_fan_speed: {name: Outdoor fan}
+    outdoor_fan_speed_group5: {name: Outdoor fan (group 5), disabled_by_default: true}
+    power_on_time: {name: Power-on time}
+    total_operating_time: {name: Operating hours total}
+    current_operating_time: {name: Operating hours current}
+    measured_indoor_humidity: {name: Indoor humidity, disabled_by_default: true}
+    horizontal_louver_angle: {name: Louver horizontal}
+    vertical_louver_angle: {name: Louver vertical}
+    water_pump: {name: Condensate pump, disabled_by_default: true}
+    defrost: {name: Defrost}
+
+    # Property controls (B0/B1)
+    out_silent: {name: Outdoor silent}
+    self_clean: {name: Self clean}
+    sound: {name: Sound, disabled_by_default: true}
+    breezeless: {name: Breezeless, disabled_by_default: true}
+    breeze_away: {name: Breeze away, disabled_by_default: true}
+    breeze_mode: {name: Breeze mode, disabled_by_default: true}
+    breeze_away_direction: {name: Breeze away direction, disabled_by_default: true}
+    flash_cool: {name: Flash cool, disabled_by_default: true}
+    cascade: {name: Cascade, disabled_by_default: true}
+    cascade_mode: {name: Cascade direction, disabled_by_default: true}
+    anion: {name: Ionizer, disabled_by_default: true}
+    ieco: {name: iECO, disabled_by_default: true}
+    fresh_air: {name: Fresh air, disabled_by_default: true}
+    fresh_air_fan_speed: {name: Fresh air fan speed, disabled_by_default: true}
+    rate_select: {name: Power limit}
+    vertical_swing_angle: {name: Vertical louver position}
+    horizontal_swing_angle: {name: Horizontal louver position}
+
+    # Status-frame controls (40)
+    purifier: {name: Purifier, disabled_by_default: true}
+    aux_heat: {name: Aux heat, disabled_by_default: true}
+    aux_heat_mode: {name: Aux heat mode, disabled_by_default: true}
+    fahrenheit: {name: Fahrenheit display, disabled_by_default: true}
+    fan_speed: {name: Fan speed, disabled_by_default: true}
+
+button:
+  - platform: template
+    name: Display toggle
+    icon: mdi:theme-light-dark
+    on_press:
+      midea_ac.display_toggle:
+
+switch:
+  - platform: template
+    name: Beeper
+    icon: mdi:volume-source
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action: {midea_ac.beeper_on: }
+    turn_off_action: {midea_ac.beeper_off: }
+
+# ESPHome's own device diagnostics (shown on the Home Assistant device page)
+sensor:
+  - platform: wifi_signal
+    id: wifi_signal_db
+    name: Wi-Fi signal
+    update_interval: 60s
+    entity_category: diagnostic
+  - platform: copy           # signal quality in %, derived from dBm (-100 dBm = 0 %, -50 dBm = 100 %)
+    source_id: wifi_signal_db
+    name: Wi-Fi signal quality
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    filters:
+      - lambda: return min(max(2 * (x + 100.0), 0.0), 100.0);
+  - platform: uptime
+    name: Uptime
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: version
+    name: ESPHome version
+    hide_timestamp: true
+    entity_category: diagnostic
+  - platform: wifi_info
+    ip_address: {name: IP address, entity_category: diagnostic}
+    ssid: {name: SSID, entity_category: diagnostic}
+    bssid: {name: Access point (BSSID), entity_category: diagnostic}
+    mac_address: {name: MAC address, entity_category: diagnostic}

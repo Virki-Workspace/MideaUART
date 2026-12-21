@@ -1,3 +1,5 @@
+substitutions:
+  lib_src: https://github.com/Virki-Workspace/esphome-midea-uart.git#main
 esphome:
   name: midea-ci
 esp8266:
@@ -23,6 +25,7 @@ climate:
   - platform: midea
     id: hvac
     name: Air Conditioner
+    library_source: ${lib_src}
     power_format: BINARY
     energy_format: BCD
     power_usage:
