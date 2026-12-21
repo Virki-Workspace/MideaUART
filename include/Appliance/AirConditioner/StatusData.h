@@ -1,6 +1,7 @@
 #pragma once
 #include "Helpers/Platform.h"
 #include "Frame/FrameData.h"
+#include <cmath>
 
 namespace dudanov {
 namespace midea {
@@ -65,7 +66,16 @@ enum Preset : uint8_t {
 };
 
 /// Group 4 power encoding. BCD preserves existing behavior.
-enum PowerFormat : uint8_t { POWER_FORMAT_BCD, POWER_FORMAT_BINARY };
+/// BCD: strict, NaN on a non-decimal nibble. BINARY: big-endian x0.1.
+/// LENIENT_BCD: 10*hi+lo per byte without validation, as msmart-ng / midea_ac decode_bcd does
+/// (its sample 00 56 4A 02 reads 5650.02 kWh).
+enum PowerFormat : uint8_t { POWER_FORMAT_BCD, POWER_FORMAT_BINARY, POWER_FORMAT_LENIENT_BCD };
+
+/// Auxiliary heating mode (msmart-ng AirConditioner.AuxHeatMode).
+/// AUX_HEAT: heat pump plus electric aux heater (set: byte 9 bit 0x08; read: byte 9 bit 0x08).
+/// AUX_ONLY: electric aux heater without the heat pump ("independent aux heat";
+///           set: byte 22 bit 0x08; read: byte 8 bit 0x40).
+enum AuxMode : uint8_t { AUX_MODE_OFF = 0, AUX_MODE_HEAT = 1, AUX_MODE_ONLY = 2 };
 
 /// Display status, as reported by compatible appliances.
 enum Display : uint8_t { DISPLAY_OFF = 7, DISPLAY_ON = 0 };
@@ -123,6 +133,72 @@ class StatusData : public FrameData {
   /// NaN if this is not a Group 4 reply, or if a BCD counter holds a non-decimal digit.
   float getTotalEnergyUsage(PowerFormat format = POWER_FORMAT_BCD) const;
 
+  /* CURRENT (SESSION) ENERGY */
+  /// Energy of the current run in kWh (Group 4, bytes 12-15), same encoding as the total counter.
+  float getCurrentEnergyUsage(PowerFormat format = POWER_FORMAT_BCD) const;
+
+  /* ERROR CODE */
+  /// Appliance error code from the status reply (byte 16, as msmart-ng StateResponse). 0 means no error.
+  /// Returns -1 when the reply is too short to carry it.
+  int getErrorCode() const { return this->m_data.size() > 16 ? this->m_getValue(16) : -1; }
+
+  /* APPLIANCE ERROR FLAG */
+  /// Raw "in error" flag, byte 1 bit 0x80 (reneklootwijk/midea-uart A0/C0 parsers, juchong/MideaUART).
+  /// On some multi-zone systems it is set while byte 16 stays 0, e.g. on an indoor unit whose mode
+  /// conflicts with another unit (juchong/esphome-midea observation); its meaning is not universal.
+  bool getApplianceError() const { return this->m_getValue(1, 0x80); }
+
+  /* EXTENDED READ-ONLY STATUS (midea-local XC0MessageBody; juchong/MideaUART "corroborated") */
+  /// Natural wind, byte 9 bit 0x02.
+  bool getNaturalWind() const { return this->m_getValue(9, 0x02); }
+  /// Smart eye, byte 8 bit 0x40. msmart-ng reads the same bit as "independent aux heat" (aux only);
+  /// on units whose 0xB5 report lists the aux-only mode, use the aux mode instead.
+  bool getSmartEye() const { return this->m_getValue(8, 0x40); }
+  /// Comfort mode, byte 22 bit 0x01 (only in long status replies).
+  bool getComfortMode() const { return this->m_data.size() > 22 && this->m_getValue(22, 0x01); }
+  /// PMV ("predicted mean vote") comfort value, byte 14 low nibble: 0 = off (NaN), else n * 0.5 - 3.5.
+  float getPmv() const {
+    const uint8_t n = this->m_getValue(14, 0x0F);
+    return n == 0 ? NAN : static_cast<float>(n) * 0.5F - 3.5F;
+  }
+
+  /* FILTER ALERT */
+  /// Filter cleaning reminder (byte 13, bit 0x20, as msmart-ng StateResponse).
+  bool getFilterAlert() const { return this->m_data.size() > 13 && this->m_getValue(13, 0x20); }
+
+  /* PURIFIER / ANION (ionizer) */
+  bool getPurifier() const { return this->m_getValue(9, 0x20); }
+  void setPurifier(bool state) { this->m_setMask(9, state, 0x20); }
+
+  /* AUXILIARY (ELECTRIC) HEATING */
+  bool getAuxHeat() const { return this->m_getValue(9, 0x08); }
+  void setAuxHeat(bool state) { this->m_setMask(9, state, 0x08); }
+  bool getIndependentAuxHeat() const { return this->m_getValue(8, 0x40); }
+  /// Write side of "independent aux heat" (msmart-ng SetStateCommand byte 22, bit 0x08).
+  void setIndependentAuxHeat(bool state) {
+    if (this->m_data.size() > 22)
+      this->m_setMask(22, state, 0x08);
+  }
+  AuxMode getAuxMode() const {
+    if (this->getIndependentAuxHeat())
+      return AUX_MODE_ONLY;
+    return this->getAuxHeat() ? AUX_MODE_HEAT : AUX_MODE_OFF;
+  }
+  /// Set the aux mode in an outgoing SET_STATUS frame, the way msmart-ng SetStateCommand does.
+  /// Byte 8 bit 0x40 is a read-only status bit; neither msmart-ng nor midea-local sends it.
+  void setAuxMode(AuxMode mode) {
+    this->m_setMask(8, false, 0x40);
+    this->setAuxHeat(mode == AUX_MODE_HEAT);
+    this->setIndependentAuxHeat(mode == AUX_MODE_ONLY);
+  }
+
+  /* FOLLOW ME flag */
+  bool getFollowMeActive() const { return this->m_getValue(8, 0x80); }
+
+  /* RAW FAN SPEED (0..100, 102 = auto) */
+  uint8_t getRawFanSpeed() const { return this->m_getValue(3, 0x7F); }
+  void setRawFanSpeed(uint8_t value) { this->m_setValue(3, value); }
+
   void setBeeper(bool state) {
     this->m_setMask(1, true, 2);
     this->m_setMask(1, state, 64);
@@ -130,6 +206,7 @@ class StatusData : public FrameData {
 
   Display getLight() const { return static_cast<Display>(this->m_getValue(14, 7, 4)); }
 
+  /// Temperature display unit of the appliance (byte 10, bit 0x04). Temperatures in the frames stay Celsius-coded.
   bool isFahrenheits() const { return this->m_getValue(10, 4); }
   void setFahrenheits(bool state) { this->m_setMask(10, state, 4); }
 

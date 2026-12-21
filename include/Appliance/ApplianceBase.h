@@ -78,6 +78,11 @@ class ApplianceBase {
   AutoconfStatus getAutoconfStatus() const { return this->m_autoconfStatus; }
   void setAutoconf(bool state) { this->m_autoconfStatus = state ? AUTOCONF_PROGRESS : AUTOCONF_DISABLED; }
   static void setLogger(LoggerFn logger) { dudanov::setLogger(logger); }
+  /* UART LINK HEALTH */
+  /// Number of response timeouts (each unanswered transmission, including retries) since boot.
+  uint32_t getResponseTimeouts() const { return this->m_responseTimeouts; }
+  /// Number of requests that failed after all attempts since boot.
+  uint32_t getFailedRequests() const { return this->m_failedRequests; }
 
  protected:
   std::vector<OnStateCallback> m_stateCallbacks;
@@ -156,6 +161,8 @@ class ApplianceBase {
   uint8_t m_protocol{};
   // Period flag
   bool m_isBusy{};
+  uint32_t m_responseTimeouts{};
+  uint32_t m_failedRequests{};
 
   /* ############################## */
   /* ### COMMUNICATION SETTINGS ### */
