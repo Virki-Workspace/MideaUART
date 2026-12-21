@@ -67,7 +67,7 @@ Byte numbers count from the first payload byte (the message ID, e.g. `0xC0` = by
 | `fresh_air_fan_speed` (number 0–100) | property 0x004B `[on, speed, 0xFF]` | 0x004B = 1 | msmart-ng `FreshAirFanSpeed` | new, tests |
 | `sound` | property 0x022C | 0x022C = 1 | msmart-ng | new, tests |
 | `rate_select` | 0x0048: Off 100, Gear 50/75, Level 1/20/40/60/80 | 1 → 2 levels, 2/3 → 5 levels | msmart-ng | new |
-| `vertical_swing_angle`, `horizontal_swing_angle` | 0x0009 / 0x000A: 0/1/25/50/75/100 | same IDs | msmart-ng | new, verified (read) |
+| `vertical_swing_angle`, `horizontal_swing_angle` | 0x0009 / 0x000A: 0/1/25/50/75/100 | same IDs | msmart-ng | new |
 | `purifier`, `aux_heat` | 0x40 byte 9 bits 5 / 3 | – | msmart-ng | new |
 | `aux_heat_mode` (Off / Aux Heat / Aux Only) | 0x40 byte 9 bit 3 / byte 22 bit 3 | 0x0214 = 9 or 0x0219 = 1 / 0x0214 ∈ {9, 10, 11, 13, 14, 15} | msmart-ng `AuxHeatMode` | new, tests |
 | `fahrenheit` (display unit) | 0x40 byte 10 bit 2 | 0x0222 = 0 | msmart-ng | new, tests |
