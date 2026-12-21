@@ -39,7 +39,7 @@ Byte numbers count from the first payload byte (the message ID, e.g. `0xC0` = by
 | `target_indoor_fan_speed`, `indoor_fan_speed` | C1 group 2 bytes 4 / 5 × 8 rpm | midea-local | upstream, verified |
 | `water_pump` | C1 group 2 byte 8 bit 4 | midea-local | new, verified (off) |
 | `outdoor_fan_speed` | C1 group 3 byte 10 × 8 rpm | midea-local | upstream, verified |
-| `power_on_time`, `total_operating_time`, `current_operating_time` | C1 group 0 (days, hours, minutes, seconds) | midea-local | new, verified |
+| `power_on_time`, `total_operating_time`, `current_operating_time` | C1 group 0 (days, hours, minutes, seconds) | midea-local | new, answered on hardware but reads 0 h on the tested unit (not confirmed) |
 | `measured_indoor_humidity` | C1 group 5 byte 4 (0 = no sensor) | msmart-ng | new, tests |
 | `defrost` | C1 group 5 byte 10 | msmart-ng | new, verified (off) |
 | `outdoor_fan_speed_group5` | C1 group 5 byte 8 × 8 rpm | msmart-ng | new, verified |

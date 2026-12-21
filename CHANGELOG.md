@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.1 – 2026-12-21
+
+Documentation release; the firmware code is unchanged from 0.1.0.
+
+### Added
+- Blueprints for Home Assistant: `ac_notification.yaml` (faults, filter alert, lost link and offline dongle on your
+  phone) and `quiet_night.yaml` (Silent fan and outdoor silent at night).
+- README: what you need, which units, notifications, night mode, an automation for open windows, and how to read the
+  service data; the same in Dutch and Spanish, now in full.
+- DEVELOPERS: how a unit is reached, the request queue and receiver, debugging a unit from the log, releases, and
+  lessons learned on the tested unit.
+- COMPATIBILITY: the capability report and a snapshot of readings from the tested unit.
+
+### Changed
+- README header uses the project's own icon and header image from the repository.
+- Group 0 (operating hours) is no longer marked verified: it answers on the tested unit but reads 0 h.
+- Install examples point to `v0.1.1`.
+
 ## 0.1.0 – 2026-12-21 (Virki-Workspace/esphome-midea-uart)
 
 First release of this fork, based on 76cb/MideaUART commit `4a907b4`. The C++ library inside keeps its own

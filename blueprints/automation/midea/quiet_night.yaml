@@ -1,0 +1,99 @@
+blueprint:
+  name: Midea air conditioner – quiet at night
+  author: Virki-Workspace
+  description: >-
+    Makes an air conditioner running esphome-midea-uart quiet at night and back to normal in the
+    morning, on the days you choose. At the start time the indoor fan goes to "Silent" and,
+    if your unit supports it, the outdoor unit to silent mode; at the end time both go back.
+
+    Only changes a unit that is on: an air conditioner that is off stays off. Outdoor silent is
+    a property; it only works on units whose capability report lists it (see the
+    "Capabilities" sensor). Units that do not support it ignore the switch, with a warning in
+    the ESPHome log.
+  domain: automation
+  homeassistant:
+    min_version: "2025.4.0"
+  source_url: https://github.com/Virki-Workspace/esphome-midea-uart/blob/main/blueprints/automation/midea/quiet_night.yaml
+  input:
+    climate_entity:
+      name: Air conditioner
+      selector:
+        entity:
+          filter:
+            - domain: climate
+    outdoor_silent:
+      name: Outdoor silent switch
+      description: Optional. The "Outdoor silent" switch (YAML key `out_silent`).
+      default: []
+      selector:
+        entity:
+          filter:
+            - domain: switch
+    night_start:
+      name: Quiet from
+      default: "22:30:00"
+      selector: {time: {}}
+    night_end:
+      name: Quiet until
+      default: "07:00:00"
+      selector: {time: {}}
+    days:
+      name: Days
+      default: [mon, tue, wed, thu, fri, sat, sun]
+      selector:
+        select:
+          multiple: true
+          options:
+            - {label: Monday, value: mon}
+            - {label: Tuesday, value: tue}
+            - {label: Wednesday, value: wed}
+            - {label: Thursday, value: thu}
+            - {label: Friday, value: fri}
+            - {label: Saturday, value: sat}
+            - {label: Sunday, value: sun}
+    night_fan:
+      name: Fan at night
+      default: Silent
+      selector: {text: {}}
+    day_fan:
+      name: Fan in the morning
+      description: The fan mode to go back to, for example auto.
+      default: auto
+      selector: {text: {}}
+
+mode: restart
+
+triggers:
+  - trigger: time
+    at: !input night_start
+    id: night
+  - trigger: time
+    at: !input night_end
+    id: day
+
+conditions:
+  - condition: time
+    weekday: !input days
+  - condition: template
+    value_template: "{{ states(climate_entity) not in ['off', 'unavailable', 'unknown'] }}"
+
+variables:
+  climate_entity: !input climate_entity
+  outdoor_silent: !input outdoor_silent
+  night_fan: !input night_fan
+  day_fan: !input day_fan
+
+actions:
+  - action: climate.set_fan_mode
+    target:
+      entity_id: "{{ climate_entity }}"
+    data:
+      fan_mode: "{{ night_fan if trigger.id == 'night' else day_fan }}"
+  - if:
+      - condition: template
+        value_template: "{{ outdoor_silent not in ['', [], none] }}"
+    then:
+      - action: "switch.turn_{{ 'on' if trigger.id == 'night' else 'off' }}"
+        continue_on_error: true
+        target:
+          entity_id: "{{ outdoor_silent }}"

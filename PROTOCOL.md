@@ -119,9 +119,9 @@ group for five minutes after three failures.
 
 | Group | Bytes | Meaning | Source |
 |---:|---|---|---|
-| 0 | 4–5, 6, 7, 8 | Power-on time: days (16 bit), hours, minutes, seconds | midea-local XC140 [verified] |
-| 0 | 9–13 | Total operating time, same layout | midea-local [verified] |
-| 0 | 14–18 | Current operating time, same layout | midea-local [verified] |
+| 0 | 4–5, 6, 7, 8 | Power-on time: days (16 bit), hours, minutes, seconds | midea-local XC140 [answered; 0 on our unit] |
+| 0 | 9–13 | Total operating time, same layout | midea-local [answered; 0 on our unit] |
+| 0 | 14–18 | Current operating time, same layout | midea-local [answered; 0 on our unit] |
 | 1 | 4 / 5 | Compressor frequency / target frequency (Hz) | midea-local XC141, msmart-ng [verified] |
 | 1 | 7 / 8 | Compressor current (A) / voltage (V) | midea-local [verified] |
 | 1 | 10 / 11 | T1 indoor ambient / T2 indoor coil: (v − 30) / 2 °C | midea-local [verified] |

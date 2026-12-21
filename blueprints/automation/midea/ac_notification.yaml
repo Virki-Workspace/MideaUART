@@ -1,0 +1,265 @@
+blueprint:
+  name: Midea air conditioner – faults and filter on your phone
+  author: Virki-Workspace
+  description: >-
+    Sends a push notification when an air conditioner running esphome-midea-uart reports a fault,
+    asks for a filter clean, or stops answering on its serial link (the dongle lost contact with
+    the indoor unit, or the dongle itself is offline). When the problem is over, a short message
+    says so.
+
+    The fault text comes from the "Error description" sensor. That table is not verified on
+    hardware, so the message always includes the raw code: compare it with the code on the
+    unit's display or remote before acting on it.
+  domain: automation
+  homeassistant:
+    min_version: "2025.4.0"
+  source_url: https://github.com/Virki-Workspace/esphome-midea-uart/blob/main/blueprints/automation/midea/ac_notification.yaml
+  input:
+    unit:
+      name: Air conditioner
+      icon: mdi:air-conditioner
+      input:
+        unit_name:
+          name: Name in the messages
+          description: For example "Bedroom air conditioner".
+          default: "Air conditioner"
+          selector: {text: {}}
+        error_sensor:
+          name: Error
+          description: The "Error" problem sensor of the unit (YAML key `error`).
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: binary_sensor
+                  device_class: problem
+        error_code_sensor:
+          name: Error code
+          description: Optional. The "Error code" sensor (YAML key `error_code`), so the raw code is in the message.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+        error_text_sensor:
+          name: Error description
+          description: Optional. The "Error description" sensor (YAML key `error_description`).
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+        filter_sensor:
+          name: Filter alert
+          description: Optional. The "Filter alert" sensor (YAML key `filter_alert`).
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: binary_sensor
+        link_sensor:
+          name: Time since last status
+          description: >-
+            Optional. The "Time since last status" sensor (YAML key `last_status_age`). The unit
+            normally answers every second; a value above the limit below means the dongle lost
+            contact with the indoor unit.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: duration
+        link_seconds:
+          name: Link lost above
+          default: 60
+          selector:
+            number: {min: 10, max: 3600, unit_of_measurement: s}
+        offline_entity:
+          name: Dongle offline
+          description: >-
+            Optional. Any entity of the unit, for example the climate entity. When it is
+            unavailable for the time below, the dongle itself is reported offline.
+          default: []
+          selector:
+            entity:
+              multiple: true
+        offline_minutes:
+          name: Offline after
+          default: 5
+          selector:
+            number: {min: 1, max: 120, unit_of_measurement: min}
+        report_restored:
+          name: Report when it is over
+          default: true
+          selector: {boolean: {}}
+    recipients:
+      name: Phones
+      icon: mdi:cellphone-message
+      input:
+        phone_devices:
+          name: Phones
+          description: The phones with the Home Assistant app that get the messages.
+          default: []
+          selector:
+            device:
+              multiple: true
+              filter:
+                - integration: mobile_app
+        notify_services:
+          name: Other notify actions
+          description: Optional. Only for something not in the list above, one per line, for example notify.mobile_app_my_phone or an e-mail notifier.
+          default: []
+          selector:
+            text:
+              multiple: true
+        channel:
+          name: Android channel
+          description: Choose its sound in the phone's settings for the Home Assistant app.
+          default: "Air conditioner"
+          selector: {text: {}}
+    texts:
+      name: Texts
+      icon: mdi:translate
+      collapsed: true
+      input:
+        text_fault:
+          name: Fault
+          default: "reports a fault:"
+          selector: {text: {}}
+        text_fault_over:
+          name: Fault over
+          default: "no longer reports a fault."
+          selector: {text: {}}
+        text_filter:
+          name: Filter
+          default: "asks for the filter to be cleaned."
+          selector: {text: {}}
+        text_filter_over:
+          name: Filter over
+          default: "filter alert cleared."
+          selector: {text: {}}
+        text_link:
+          name: Link lost
+          default: "does not answer the dongle any more. Check the unit's power and the dongle's cable."
+          selector: {text: {}}
+        text_link_over:
+          name: Link back
+          default: "answers the dongle again."
+          selector: {text: {}}
+        text_offline:
+          name: Dongle offline
+          default: "dongle is offline (Wi-Fi or power)."
+          selector: {text: {}}
+        text_offline_over:
+          name: Dongle back
+          default: "dongle is back online."
+          selector: {text: {}}
+
+mode: queued
+max: 20
+
+triggers:
+  - trigger: state
+    entity_id: !input error_sensor
+    not_from: ["on", unavailable]
+    to: "on"
+    id: fault_on
+  - trigger: state
+    entity_id: !input error_sensor
+    from: "on"
+    to: "off"
+    id: fault_off
+  - trigger: state
+    entity_id: !input filter_sensor
+    not_from: ["on", unavailable]
+    to: "on"
+    id: filter_on
+  - trigger: state
+    entity_id: !input filter_sensor
+    from: "on"
+    to: "off"
+    id: filter_off
+  - trigger: numeric_state
+    entity_id: !input link_sensor
+    above: !input link_seconds
+    id: link_on
+  - trigger: numeric_state
+    entity_id: !input link_sensor
+    below: !input link_seconds
+    id: link_off
+  - trigger: state
+    entity_id: !input offline_entity
+    to: unavailable
+    for:
+      minutes: !input offline_minutes
+    id: offline_on
+  - trigger: state
+    entity_id: !input offline_entity
+    from: unavailable
+    not_to: [unavailable, unknown]
+    id: offline_off
+
+variables:
+  unit_name: !input unit_name
+  phone_devices: !input phone_devices
+  typed_phones: !input notify_services
+  channel: !input channel
+  report_restored: !input report_restored
+  offline_minutes: !input offline_minutes
+  error_code_sensor: !input error_code_sensor
+  error_text_sensor: !input error_text_sensor
+  texts:
+    fault_on: !input text_fault
+    fault_off: !input text_fault_over
+    filter_on: !input text_filter
+    filter_off: !input text_filter_over
+    link_on: !input text_link
+    link_off: !input text_link_over
+    offline_on: !input text_offline
+    offline_off: !input text_offline_over
+  phones: >-
+    {% set ns = namespace(out=[]) %}
+    {% for d in (phone_devices if phone_devices is list else [phone_devices]) if d %}
+    {% set n = device_attr(d, 'name') %}
+    {% if n %}{% set ns.out = ns.out + ['notify.mobile_app_' ~ (n | slugify)] %}{% endif %}
+    {% endfor %}
+    {% set extra = typed_phones if typed_phones is list else ([typed_phones] if typed_phones else []) %}
+    {{ (ns.out + extra) | unique | list }}
+  kind: "{{ trigger.id.split('_')[0] }}"
+  restored: "{{ trigger.id.endswith('_off') }}"
+  detail: >-
+    {% if trigger.id == 'fault_on' %}
+    {% set code = states(error_code_sensor) if error_code_sensor else '' %}
+    {% set text = states(error_text_sensor) if error_text_sensor else '' %}
+    {% if text not in ['', 'unknown', 'unavailable'] %}{{ text }}{% elif code not in ['', 'unknown', 'unavailable'] %}code {{ code | float(0) | int }}{% endif %}
+    {% endif %}
+  # "dongle back" only after an outage that was reported
+  was_reported: >-
+    {{ trigger.id != 'offline_off'
+       or (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds()
+          >= offline_minutes * 60 }}
+  key: "{{ this.entity_id | replace('automation.', '') }}"
+  tag: "midea_{{ kind }}_{{ key }}"
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ (restored and not report_restored) or not was_reported }}"
+    then:
+      - stop: Not reported
+  - repeat:
+      for_each: "{{ phones }}"
+      sequence:
+        - action: "{{ repeat.item }}"
+          continue_on_error: true
+          data:
+            title: "{{ unit_name }}"
+            message: "{{ unit_name }} {{ texts[trigger.id] }} {{ detail | trim }}"
+            data:
+              tag: "{{ tag }}"
+              channel: "{{ channel }}"
+              importance: "{{ 'default' if restored or kind == 'filter' else 'high' }}"
+              push:
+                interruption-level: "{{ 'active' if restored or kind == 'filter' else 'time-sensitive' }}"
