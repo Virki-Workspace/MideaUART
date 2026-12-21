@@ -285,7 +285,9 @@ void ApplianceBase::m_sendNetworkNotify(FrameType msgType) {
 void ApplianceBase::m_resetTimeout() {
   this->m_responseTimer.setCallback([this](Timer *timer) {
     LOG_D(TAG, "Response timeout...");
+    ++this->m_responseTimeouts;
     if (!--this->m_remainAttempts) {
+      ++this->m_failedRequests;
       if (this->m_request->onError != nullptr)
         this->m_request->onError();
       this->m_destroyRequest();
