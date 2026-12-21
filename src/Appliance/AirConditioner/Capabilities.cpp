@@ -2,6 +2,7 @@
 #include "Frame/FrameData.h"
 #include "Helpers/Log.h"
 #include <cstddef>
+#include <initializer_list>
 #include <iterator>
 
 namespace dudanov {
@@ -11,6 +12,8 @@ namespace ac {
 static const char *TAG = "Capabilities";
 
 enum CapabilityID : uint16_t {
+  CAPABILITY_SWING_UD_ANGLE = 0x0009,
+  CAPABILITY_SWING_LR_ANGLE = 0x000A,
   CAPABILITY_INDOOR_HUMIDITY = 0x0015,
   CAPABILITY_SILKY_COOL = 0x0018,
   CAPABILITY_SMART_EYE = 0x0030,
@@ -19,6 +22,13 @@ enum CapabilityID : uint16_t {
   CAPABILITY_ACTIVE_CLEAN = 0x0039,
   CAPABILITY_ONE_KEY_NO_WIND_ON_ME = 0x0042,
   CAPABILITY_BREEZE_CONTROL = 0x0043,
+  CAPABILITY_RATE_SELECT = 0x0048,
+  CAPABILITY_FRESH_AIR = 0x004B,
+  CAPABILITY_BREEZE_AWAY_DIRECTION = 0x0058,
+  CAPABILITY_CASCADE = 0x0059,
+  CAPABILITY_FLASH = 0x0067,
+  CAPABILITY_OUT_SILENT = 0x00CD,
+  CAPABILITY_IECO = 0x00E3,
   CAPABILITY_FAN_SPEED_CONTROL = 0x0210,
   CAPABILITY_PRESET_ECO = 0x0212,
   CAPABILITY_PRESET_FREEZE_PROTECTION = 0x0213,
@@ -32,6 +42,7 @@ enum CapabilityID : uint16_t {
   CAPABILITY_UNIT_CHANGEABLE = 0x0222,
   CAPABILITY_LIGHT_CONTROL = 0x0224,
   CAPABILITY_TEMPERATURES = 0x0225,
+  CAPABILITY_ANION = 0x021E,
   CAPABILITY_BUZZER = 0x022C,
 };
 
@@ -94,6 +105,41 @@ bool Capabilities::read(const FrameData &frame) {
         break;
       case CAPABILITY_SILKY_COOL:
         this->m_silkyCool = bval;
+        // msmart-ng names 0x0018 BREEZELESS ("No Wind Sense"); value 1 means supported.
+        this->m_breezeless = uval == 1;
+        break;
+      case CAPABILITY_SWING_UD_ANGLE:
+        this->m_swingUDAngle = uval == 1;
+        break;
+      case CAPABILITY_SWING_LR_ANGLE:
+        this->m_swingLRAngle = uval == 1;
+        break;
+      case CAPABILITY_RATE_SELECT:
+        this->m_rateSelectLevels = uval == 1 ? 2 : (uval == 2 || uval == 3) ? 5 : 0;
+        break;
+      case CAPABILITY_FRESH_AIR:
+        this->m_freshAir = uval == 1;
+        break;
+      case CAPABILITY_CASCADE:
+        this->m_cascade = uval == 1;
+        break;
+      case CAPABILITY_BREEZE_AWAY_DIRECTION:
+        this->m_breezeAwayDirection = uval >= 1 && uval <= 3;
+        break;
+      case CAPABILITY_FLASH:
+        this->m_flash = uval >= 1 && uval <= 4;
+        break;
+      case CAPABILITY_OUT_SILENT:
+        this->m_outSilent = uval == 1 || uval == 3;
+        break;
+      case CAPABILITY_IECO: {
+        this->m_ieco = uval != 0;
+        const uint8_t end = cap.size() > 1 ? cap[1] : 0;
+        this->m_iecoNumber = end == 8 ? 8 : (end >= 1 && end <= 3) ? 3 : 1;
+        break;
+      }
+      case CAPABILITY_ANION:
+        this->m_anion = uval == 1;
         break;
       case CAPABILITY_SMART_EYE:
         this->m_smartEye = uval == 1;
@@ -115,6 +161,7 @@ bool Capabilities::read(const FrameData &frame) {
         break;
       case CAPABILITY_FAN_SPEED_CONTROL:
         this->m_fanSpeedControl = uval != 1;
+        this->m_customFanSpeed = uval == 1;
         break;
       case CAPABILITY_PRESET_ECO:
         this->m_ecoMode = uval == 1;
@@ -123,34 +170,23 @@ bool Capabilities::read(const FrameData &frame) {
       case CAPABILITY_PRESET_FREEZE_PROTECTION:
         this->m_frostProtectionMode = uval == 1;
         break;
-      case CAPABILITY_MODES:
-        switch (uval) {
-          case 0:
-            this->m_heatMode = false;
-            this->m_coolMode = true;
-            this->m_dryMode = true;
-            this->m_autoMode = true;
-            break;
-          case 1:
-            this->m_coolMode = true;
-            this->m_heatMode= true;
-            this->m_dryMode = true;
-            this->m_autoMode = true;
-            break;
-          case 2:
-            this->m_coolMode = false;
-            this->m_dryMode = false;
-            this->m_heatMode = true;
-            this->m_autoMode = true;
-            break;
-          case 3:
-            this->m_coolMode = true;
-            this->m_dryMode = false;
-            this->m_heatMode = false;
-            this->m_autoMode = false;
-            break;
-        }
+      case CAPABILITY_MODES: {
+        // Value tables from msmart-ng (MIT) CapabilitiesResponse; identical to the original
+        // dudanov mapping for values 0..3, extended to the values 4..15 msmart-ng knows.
+        auto in = [uval](std::initializer_list<uint8_t> list) {
+          for (uint8_t v : list)
+            if (v == uval)
+              return true;
+          return false;
+        };
+        this->m_heatMode = in({1, 2, 4, 6, 7, 9, 10, 11, 12, 13});
+        this->m_coolMode = in({0, 1, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 15});
+        this->m_dryMode = in({0, 1, 5, 6, 9, 11, 13, 14, 15});
+        this->m_autoMode = in({0, 1, 2, 7, 8, 9, 13, 14});
+        this->m_auxHeatMode = uval == 9;
+        this->m_auxOnlyMode = in({9, 10, 11, 13, 14, 15});
         break;
+      }
       case CAPABILITY_SWING_MODES:
         switch (uval) {
           case 0:
@@ -271,6 +307,7 @@ bool Capabilities::read(const FrameData &frame) {
         break;
       case CAPABILITY_BUZZER:
         this->m_buzzer = bval;
+        this->m_sound = uval == 1;
         break;
     }
   }
@@ -328,9 +365,75 @@ void Capabilities::dump() const {
   LOG_CAPABILITY("  [x] ONE KEY NO WIND ON ME", this->m_oneKeyNoWindOnMe);
   LOG_CAPABILITY("  [x] SILKY COOL", this->m_silkyCool);
   LOG_CAPABILITY("  [x] SMART EYE", this->m_smartEye);
-  LOG_CAPABILITY("  [x] UNIT CHANGEABLE", this->m_unitChangeable);
+  LOG_CAPABILITY("  [x] CUSTOM FAN SPEED", this->m_customFanSpeed);
+  LOG_CAPABILITY("  [x] OUT SILENT", this->m_outSilent);
+  LOG_CAPABILITY("  [x] RATE SELECT 2 LEVELS", this->m_rateSelectLevels == 2);
+  LOG_CAPABILITY("  [x] RATE SELECT 5 LEVELS", this->m_rateSelectLevels == 5);
+  LOG_CAPABILITY("  [x] VERTICAL SWING ANGLE", this->m_swingUDAngle);
+  LOG_CAPABILITY("  [x] HORIZONTAL SWING ANGLE", this->m_swingLRAngle);
+  LOG_CAPABILITY("  [x] BREEZELESS", this->m_breezeless);
+  LOG_CAPABILITY("  [x] CASCADE", this->m_cascade);
+  LOG_CAPABILITY("  [x] FLASH", this->m_flash);
+  LOG_CAPABILITY("  [x] IECO", this->m_ieco);
+  LOG_CAPABILITY("  [x] ANION", this->m_anion);
+  LOG_CAPABILITY("  [x] FRESH AIR", this->m_freshAir);
+  LOG_CAPABILITY("  [x] UNIT CHANGEABLE (FAHRENHEIT)", this->m_unitChangeable);
+  LOG_CAPABILITY("  [x] BREEZE AWAY DIRECTION", this->m_breezeAwayDirection);
+  LOG_CAPABILITY("  [x] SOUND", this->m_sound);
+  LOG_CAPABILITY("  [x] AUX HEAT MODE (HEAT + AUX)", this->m_auxHeatMode || this->m_electricAuxHeating);
+  LOG_CAPABILITY("  [x] AUX ONLY MODE", this->m_auxOnlyMode);
   LOG_CAPABILITY("  [x] WIND OF ME", this->m_windOfMe);
   LOG_CAPABILITY("  [x] WIND ON ME", this->m_windOnMe);
+}
+
+std::string Capabilities::summary() const {
+  std::string out;
+  auto add = [&out](bool cond, const char *name) {
+    if (!cond || out.size() > 230)
+      return;
+    if (!out.empty())
+      out += ",";
+    out += name;
+  };
+  add(this->m_autoMode, "auto");
+  add(this->m_coolMode, "cool");
+  add(this->m_heatMode, "heat");
+  add(this->m_dryMode, "dry");
+  add(this->m_ecoMode || this->m_specialEco, "eco");
+  add(this->m_turboCool || this->m_turboHeat, "turbo");
+  add(this->m_frostProtectionMode, "frost");
+  add(this->m_updownFan, "swing_v");
+  add(this->m_leftrightFan, "swing_h");
+  add(this->m_swingUDAngle, "angle_v");
+  add(this->m_swingLRAngle, "angle_h");
+  add(this->m_customFanSpeed, "fan%");
+  add(this->m_lightControl, "display");
+  add(this->m_powerCal, "energy");
+  add(this->m_indoorHumidity, "humidity");
+  add(this->m_autoSetHumidity || this->m_manualSetHumidity, "hum_set");
+  add(this->m_nestCheck, "filter");
+  add(this->m_activeClean, "self_clean");
+  add(this->m_outSilent, "out_silent");
+  add(this->m_rateSelectLevels == 2, "rate2");
+  add(this->m_rateSelectLevels == 5, "rate5");
+  add(this->m_breezeless, "breezeless");
+  add(this->m_oneKeyNoWindOnMe, "breeze_away");
+  add(this->m_breezeControl, "breeze_ctl");
+  add(this->m_breezeAwayDirection, "breeze_dir");
+  add(this->m_cascade, "cascade");
+  add(this->m_flash, "flash");
+  add(this->m_ieco, "ieco");
+  add(this->m_anion, "anion");
+  add(this->m_freshAir, "fresh_air");
+  add(this->m_sound, "sound");
+  add(this->m_buzzer && !this->m_sound, "buzzer");
+  add(this->m_unitChangeable, "fahrenheit");
+  add(this->m_auxHeatMode || this->m_electricAuxHeating, "aux_heat");
+  add(this->m_auxOnlyMode, "aux_only");
+  add(this->m_smartEye, "smart_eye");
+  add(this->m_windOnMe, "wind_on_me");
+  add(this->m_windOfMe, "wind_off_me");
+  return out;
 }
 
 }  // namespace ac
