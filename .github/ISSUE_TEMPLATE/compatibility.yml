@@ -1,0 +1,43 @@
+name: Compatibility report
+description: Tell us how this component works with your air conditioner
+title: "[Compatibility] <brand> <model>"
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting! Please remove personal data (Wi-Fi names, IP addresses, serial numbers) from logs.
+  - type: input
+    id: brand
+    attributes: {label: Brand, placeholder: "Midea, Comfee, Mitsui, Carrier, ..."}
+    validations: {required: true}
+  - type: input
+    id: model
+    attributes: {label: Indoor and outdoor model, placeholder: "e.g. MSAG-12HRN1 / outdoor M3OA-27HFN8-Q"}
+    validations: {required: true}
+  - type: input
+    id: dongle
+    attributes: {label: Dongle and board, placeholder: "SLWF-01Pro v2.1, ESP8266"}
+  - type: input
+    id: esphome
+    attributes: {label: ESPHome version and component commit}
+  - type: dropdown
+    id: status
+    attributes:
+      label: Result
+      options: [Works, Works partly, Does not work]
+    validations: {required: true}
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: Capabilities report
+      description: The `CAPABILITIES REPORT` block from the boot log, or the value of the `capabilities` sensor.
+      render: text
+  - type: textarea
+    id: entities
+    attributes:
+      label: Entities that work / do not work
+  - type: textarea
+    id: errors
+    attributes:
+      label: Error codes seen
+      description: The `error_code` number and the code on the unit's display at the same time, if any.

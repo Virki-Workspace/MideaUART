@@ -1,0 +1,48 @@
+name: Validate examples
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  examples:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        board: [esp8266, esp32]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install ESPHome
+        run: pip install esphome==2026.12.2
+      - name: Build the examples against this checkout, with placeholder secrets
+        run: |
+          mkdir -p ci
+          cat > ci/secrets.yaml <<'SECRETS'
+          wifi_ssid: ci-placeholder
+          wifi_password: ci-placeholder-password
+          fallback_password: ci-placeholder-password
+          api_encryption_key: AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=
+          ota_password: ci-placeholder-password
+          SECRETS
+          for f in minimal full; do
+            python - "$f" "${{ matrix.board }}" <<'PY'
+          import os, sys
+          name, board = sys.argv[1], sys.argv[2]
+          ws = os.environ["GITHUB_WORKSPACE"]
+          s = open(f"examples/esphome/{name}.yaml").read()
+          s = s.replace("  - source: github://Virki-Workspace/esphome-midea-uart@main\n",
+                        f"  - source: {{type: local, path: {ws}/components}}\n")
+          s = s.replace("  - platform: midea\n", f"  - platform: midea\n    library_source: file://{ws}\n", 1)
+          if board == "esp32":
+              s = s.replace("esp8266:\n  board: esp12e\n", "esp32:\n  board: esp32dev\n  framework:\n    type: esp-idf\n", 1)
+              s = s.replace("tx_pin: GPIO12", "tx_pin: GPIO17").replace("rx_pin: GPIO14", "rx_pin: GPIO16")
+          s = s.replace("# library_source:", "# (pinned in CI) library_source:")
+          open(f"ci/{name}.yaml", "w").write(s)
+          PY
+            esphome config "ci/$f.yaml"
+            esphome compile "ci/$f.yaml"
+          done
