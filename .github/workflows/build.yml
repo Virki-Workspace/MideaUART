@@ -14,11 +14,17 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install ESPHome
-        run: pip install esphome==2026.11.2
+        run: pip install esphome==2026.12.2
       - name: Validate ESPHome configuration
-        run: esphome config test/esphome/group7.yaml
-      - name: Compile ESP8266 external component
-        run: esphome compile test/esphome/group7.yaml
+        run: |
+          esphome -s lib_src "file://$GITHUB_WORKSPACE" config test/esphome/group7.yaml
+          esphome -s lib_src "file://$GITHUB_WORKSPACE" config test/esphome/full.yaml
+      - name: Compile ESP8266 external component (all entities)
+        run: esphome -s lib_src "file://$GITHUB_WORKSPACE" compile test/esphome/full.yaml
+      - name: Compile ESP32 (ESP-IDF) external component (all entities)
+        run: |
+          python test/esphome/make_esp32.py
+          esphome -s lib_src "file://$GITHUB_WORKSPACE" compile test/esphome/full-esp32.yaml
 
   status-validation:
     runs-on: ubuntu-latest
@@ -29,6 +35,18 @@ jobs:
           python-version: '3.11'
       - name: Run status validation regression tests
         run: python test/run_status_validation.py
+
+  new-fields-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: msmart-ng / midea-local field tests (with sanitizers)
+        env:
+          SANITIZE: '1'
+        run: python test/run_new_fields.py --compiler g++
 
   group7-tests:
     runs-on: ubuntu-latest
