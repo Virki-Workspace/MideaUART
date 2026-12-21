@@ -1,0 +1,44 @@
+# Minimal ESPHome configuration for a Midea-protocol air conditioner on a UART Wi-Fi dongle
+# (example: SMLIGHT SLWF-01Pro v2.x, ESP8266). Put your Wi-Fi and API secrets in secrets.yaml.
+substitutions:
+  name: midea-ac
+  friendly_name: Air Conditioner
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp8266:
+  board: esp12e
+
+external_components:
+  - source: github://Virki-Workspace/esphome-midea-uart@main
+    components: [midea]
+
+logger:
+  baud_rate: 0   # the UART is used by the air conditioner
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+uart:
+  tx_pin: GPIO12   # SLWF-01Pro; GPIO1/GPIO3 on most other dongles
+  rx_pin: GPIO14
+  baud_rate: 9600
+
+climate:
+  - platform: midea
+    name: None   # the climate entity takes the device name
+    error_code:
+      name: Error code
+    error_description:
+      name: Error description
